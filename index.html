@@ -2,6 +2,7 @@
 <html lang="ko">
 <head>
 <meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PDF 페이지 나누기</title>
 <style>
   body {
@@ -38,6 +39,11 @@
   button:disabled { background: #ccc; cursor: not-allowed; }
   #status, #status2 { margin-top: 16px; font-size: 14px; white-space: pre-line; }
   #result, #result2 { margin-top: 16px; }
+  .save-btn {
+    display: inline-block; margin-top: 14px; padding: 14px 22px; font-size: 17px; font-weight: bold;
+    background: #2b7de9; color: #fff; border: none; border-radius: 12px; cursor: pointer;
+  }
+  .save-tip { font-size: 13px; color: #777; margin-top: 8px; }
   a.download {
     display: inline-block;
     padding: 10px 20px;
@@ -201,6 +207,44 @@ tabManual.addEventListener('click', () => {
   panelAuto.classList.remove('active');
 });
 
+
+// ---------- 저장 (2026-11-22 고침) ----------
+// 아이폰·아이패드는 계산이 끝난 뒤 자동으로 다운로드를 누르는 걸 막고, 홈 화면 앱으로 열면 저장 화면도 잘 안 떠서
+// 저장이 안 됐음 → 아이폰은 '저장하기' 버튼을 직접 누르면 공유 화면이 뜨고, 거기서 '파일에 저장'을 고르게 함
+const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+  (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+function offerSave(container, outBytes, outName) {
+  const blob = new Blob([outBytes], { type: 'application/pdf' });
+  const file = new File([blob], outName, { type: 'application/pdf' });
+  const canShare = !!(navigator.canShare && navigator.canShare({ files: [file] }));
+
+  if (canShare && (IS_IOS || /Android/i.test(navigator.userAgent))) {
+    const btn = document.createElement('button');
+    btn.className = 'save-btn';
+    btn.textContent = '📥 저장하기';
+    btn.addEventListener('click', async () => {
+      try { await navigator.share({ files: [file], title: outName }); }
+      catch (e) { if (e.name !== 'AbortError') alert('저장 화면을 못 열었어요: ' + e.message); }
+    });
+    container.appendChild(btn);
+    const tip = document.createElement('div');
+    tip.className = 'save-tip';
+    tip.textContent = IS_IOS ? "버튼을 누르고 '파일에 저장'을 고르세요. (책 앱으로 보내도 돼요)"
+                             : "버튼을 누르고 저장할 곳(드라이브, 내 파일 등)을 고르세요.";
+    container.appendChild(tip);
+  }
+
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = outName;
+  a.className = 'download';
+  a.textContent = canShare && IS_IOS ? '(안 되면) ' + outName + ' 열기' : outName + ' 다운로드';
+  if (IS_IOS) a.target = '_blank';
+  container.appendChild(document.createElement('br'));
+  container.appendChild(a);
+  if (!IS_IOS) a.click();          // 컴퓨터·안드로이드는 예전처럼 바로 다운로드
+}
+
 // ---------- 자동 모드 (기존 로직) ----------
 const fileInput = document.getElementById('fileInput');
 const runBtn = document.getElementById('runBtn');
@@ -259,21 +303,11 @@ runBtn.addEventListener('click', async () => {
     }
 
     const outBytes = await outDoc.save();
-    const blob = new Blob([outBytes], { type: 'application/pdf' });
-    const url = URL.createObjectURL(blob);
-
     const baseName = selectedFile.name.replace(/\.pdf$/i, '');
     const outName = `${baseName}_한페이지씩.pdf`;
 
     statusEl.textContent = `완료! 원래 ${srcPages.length}페이지 중 ${splitCount}장을 나눠서 총 ${outDoc.getPageCount()}페이지가 되었어요.`;
-
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = outName;
-    a.className = 'download';
-    a.textContent = `${outName} 다운로드`;
-    resultEl.appendChild(a);
-    a.click();
+    offerSave(resultEl, outBytes, outName);
 
   } catch (err) {
     statusEl.textContent = '오류가 발생했어요: ' + err.message;
@@ -477,7 +511,8 @@ exportBtn.addEventListener('click', async () => {
     for (let i = 1; i <= numPages; i++) {
       status2.textContent = `저장 준비 중... (${i}/${numPages})`;
       const state = pageStates[i - 1];
-      const fullCanvas = await renderPageToCanvas(i, state.rotation, 2200);
+      // 아이폰은 그림판(canvas) 메모리가 작아서 큰 그림이면 멈추거나 빈 파일이 됨 → 조금 작게
+      const fullCanvas = await renderPageToCanvas(i, state.rotation, IS_IOS ? 1600 : 2200);
       const w = fullCanvas.width, h = fullCanvas.height;
 
       const pieces = [];
@@ -496,36 +531,28 @@ exportBtn.addEventListener('click', async () => {
         const ctx = pieceCanvas.getContext('2d');
         ctx.drawImage(fullCanvas, sx, sy, sw, sh, 0, 0, sw, sh);
 
-        const jpgBytes = await new Promise(resolve => {
+        const jpgBytes = await new Promise((resolve, reject) => {
           pieceCanvas.toBlob(blob => {
-            const reader = new FileReader();
-            reader.onload = () => resolve(new Uint8Array(reader.result));
-            reader.readAsArrayBuffer(blob);
+            if (!blob) return reject(new Error('그림 만들기에 실패했어요 (기기 메모리 부족). 페이지 수를 줄여서 다시 해 보세요.'));
+            blob.arrayBuffer().then(b => resolve(new Uint8Array(b)), reject);
           }, 'image/jpeg', 0.85);
         });
+        pieceCanvas.width = pieceCanvas.height = 0;   // 메모리 바로 비우기
 
         const jpgImage = await outDoc.embedJpg(jpgBytes);
         const outPage = outDoc.addPage([sw, sh]);
         outPage.drawImage(jpgImage, { x: 0, y: 0, width: sw, height: sh });
       }
+      fullCanvas.width = fullCanvas.height = 0;
     }
 
     const outBytes = await outDoc.save();
-    const blob = new Blob([outBytes], { type: 'application/pdf' });
-    const url = URL.createObjectURL(blob);
-
     const baseName = selectedFile2.name.replace(/\.pdf$/i, '');
     const outName = `${baseName}_한페이지씩.pdf`;
 
-    status2.textContent = `완료! 총 ${outDoc.getPageCount()}페이지로 저장했어요.`;
-
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = outName;
-    a.className = 'download';
-    a.textContent = `${outName} 다운로드`;
-    result2.appendChild(a);
-    a.click();
+    status2.textContent = IS_IOS ? `완료! 총 ${outDoc.getPageCount()}페이지예요. 아래 '저장하기'를 눌러 주세요.`
+                                 : `완료! 총 ${outDoc.getPageCount()}페이지로 저장했어요.`;
+    offerSave(result2, outBytes, outName);
   } catch (err) {
     status2.textContent = '오류가 발생했어요: ' + err.message;
   } finally {
