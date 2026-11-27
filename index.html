@@ -166,7 +166,8 @@
   </div>
   <label style="margin-top:10px;">회전</label>
   <div class="row">
-    <button id="applyRotAll" class="secondary">전체 페이지 90도 회전</button>
+    <button id="applyRotAllCcw" class="secondary">↺ 전체 반시계 90도</button>
+    <button id="applyRotAll" class="secondary">↻ 전체 시계 90도</button>
   </div>
 </div>
 
@@ -430,7 +431,8 @@ previewBtn.addEventListener('click', async () => {
         <div class="canvas-wrap"><div class="cutline"></div></div>
         <div class="page-controls">
           <label>자르는 위치: <input type="range" class="fracSlider" min="0" max="100" value="${Math.round(frac * 100)}"></label>
-          <button class="rotateBtn secondary">회전</button>
+          <button class="rotateCcwBtn secondary">↺ 반시계</button>
+          <button class="rotateBtn secondary">↻ 시계</button>
           <label><input type="checkbox" class="noSplitBox"> 안 나눔 (이미 한 페이지)</label>
         </div>
       `;
@@ -451,16 +453,8 @@ previewBtn.addEventListener('click', async () => {
         updateCutline(card);
       });
 
-      const rotateBtn = card.querySelector('.rotateBtn');
-      rotateBtn.addEventListener('click', async () => {
-        const state = pageStates[i - 1];
-        state.rotation = (state.rotation + 90) % 360;
-        const newCanvas = await renderPageToCanvas(i, state.rotation, 500);
-        const oldCanvas = card.querySelector('canvas');
-        oldCanvas.replaceWith(newCanvas);
-        card.querySelector('.canvas-wrap').prepend(newCanvas);
-        updateCutline(card);
-      });
+      card.querySelector('.rotateBtn').addEventListener('click', () => rotateCard(card, 90));
+      card.querySelector('.rotateCcwBtn').addEventListener('click', () => rotateCard(card, 270));
     }
 
     globalControls.style.display = 'block';
@@ -484,21 +478,22 @@ applyFracAll.addEventListener('click', () => {
   });
 });
 
-applyRotAll.addEventListener('click', async () => {
+async function rotateCard(card, delta) {
+  const idx = Number(card.dataset.idx);
+  const state = pageStates[idx];
+  state.rotation = (state.rotation + delta) % 360;
+  const newCanvas = await renderPageToCanvas(idx + 1, state.rotation, 500);
+  card.querySelector('canvas').replaceWith(newCanvas);
+  updateCutline(card);
+}
+
+async function rotateAll(delta) {
   status2.textContent = '전체 페이지를 회전하고 있어요...';
-  const cards = Array.from(document.querySelectorAll('.page-card'));
-  for (const card of cards) {
-    const idx = Number(card.dataset.idx);
-    const state = pageStates[idx];
-    state.rotation = (state.rotation + 90) % 360;
-    const newCanvas = await renderPageToCanvas(idx + 1, state.rotation, 500);
-    const oldCanvas = card.querySelector('canvas');
-    oldCanvas.replaceWith(newCanvas);
-    card.querySelector('.canvas-wrap').prepend(newCanvas);
-    updateCutline(card);
-  }
+  for (const card of document.querySelectorAll('.page-card')) await rotateCard(card, delta);
   status2.textContent = '회전이 모두 적용됐어요.';
-});
+}
+applyRotAll.addEventListener('click', () => rotateAll(90));
+document.getElementById('applyRotAllCcw').addEventListener('click', () => rotateAll(270));
 
 exportBtn.addEventListener('click', async () => {
   exportBtn.disabled = true;
